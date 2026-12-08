@@ -1,0 +1,72 @@
+# Erzeugt alle 15 Minuten das Kindle-Bild und veröffentlicht es über GitHub Pages.
+name: Infodisplay
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"      # alle 15 Minuten (GitHub kann sich etwas verspäten)
+  workflow_dispatch:             # "Run workflow"-Knopf zum manuellen Starten
+  push:
+    branches: [main]
+
+permissions:
+  contents: write    # nur für den Wachhalte-Commit (siehe unten)
+  pages: write
+  id-token: write
+
+concurrency:
+  group: infodisplay
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Schriften prüfen
+        run: |
+          fc-list | grep -q "DejaVuSans-Bold" || (sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core)
+
+      - name: Pakete installieren
+        run: pip install -q -r requirements.txt
+
+      - name: Bild erzeugen
+        env:
+          ORT_NAME: ${{ vars.ORT_NAME || 'Belm' }}
+          LAT: ${{ vars.LAT || '52.3006' }}
+          LON: ${{ vars.LON || '8.1339' }}
+          CALENDAR_URLS: ${{ secrets.CALENDAR_URLS }}
+          MUELL_ICS_URL: ${{ secrets.MUELL_ICS_URL }}
+          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+          OUTPUT_DIR: public
+        run: python render.py
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      # GitHub schaltet zeitgesteuerte Abläufe in öffentlichen Repositories ab,
+      # wenn 60 Tage lang nichts geändert wurde. Deshalb alle ~40 Tage ein Mini-Commit.
+      - name: Wachhalten
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          if [ $(( (now - last) / 86400 )) -ge 40 ]; then
+            date -u +%FT%TZ > .keepalive
+            git config user.name "infodisplay-bot"
+            git config user.email "infodisplay-bot@users.noreply.github.com"
+            git add .keepalive
+            git commit -m "Wachhalten" && git push
+          fi
