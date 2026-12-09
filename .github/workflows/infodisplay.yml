@@ -1,10 +1,11 @@
-# Erzeugt alle 15 Minuten das Kindle-Bild und veröffentlicht es über GitHub Pages.
+# Erzeugt das Kindle-Bild und veröffentlicht es über GitHub Pages.
+# Wird von cron-job.org angestoßen; der GitHub-Zeitplan läuft als Reserve mit.
 name: Infodisplay
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"     # alle 15 Minuten (GitHub kann sich etwas verspäten)
-  workflow_dispatch:             # "Run workflow"-Knopf zum manuellen Starten
+    - cron: "7,22,37,52 * * * *"   # Reserve (GitHub startet oft verspätet)
+  workflow_dispatch:                 # Start durch cron-job.org oder "Run workflow"
   push:
     branches: [main]
 
@@ -23,7 +24,6 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,7 +54,20 @@ jobs:
         with:
           path: public
 
-      - id: deploy
+      # GitHub braucht nach dem Hochladen einen Moment, bis das Paket auffindbar ist
+      - name: Kurz warten
+        run: sleep 15
+
+      - id: deploy1
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Zweiter Versuch vorbereiten
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 30
+
+      - id: deploy2
+        if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # GitHub schaltet zeitgesteuerte Abläufe in öffentlichen Repositories ab,
