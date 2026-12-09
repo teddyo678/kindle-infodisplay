@@ -3,7 +3,7 @@ name: Infodisplay
 
 on:
   schedule:
-    - cron: "*/15 * * * *"      # alle 15 Minuten (GitHub kann sich etwas verspäten)
+    - cron: "7,22,37,52 * * * *"     # alle 15 Minuten (GitHub kann sich etwas verspäten)
   workflow_dispatch:             # "Run workflow"-Knopf zum manuellen Starten
   push:
     branches: [main]
