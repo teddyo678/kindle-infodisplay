@@ -6,9 +6,9 @@ Erzeugt ein Graustufenbild (1072 x 1448, passend für den Kindle Paperwhite 4)
 mit Wettervorhersage, Terminen aus dem Google-Kalender, Müllabfuhr-Terminen
 und der Uhrzeit der letzten Aktualisierung.
 
-Uhrzeit und Akkustand zeichnet der Kindle selbst jede Minute ein. Dafür legt
-dieses Skript kleine Ziffernbilder ("Sprites") und eine layout.conf mit den
-Positionen ab.
+Der Kindle holt das Bild einmal pro Stunde und schläft dazwischen. Den
+Akkustand zeichnet er beim Abholen selbst ein. Dafür legt dieses Skript kleine
+Ziffernbilder ("Sprites") und eine layout.conf mit der Position ab.
 
 Einstellungen über Umgebungsvariablen (im GitHub-Workflow gesetzt):
   ORT_NAME        Anzeigename des Orts            (Standard: Belm)
@@ -44,11 +44,6 @@ ORT_NAME = os.environ.get("ORT_NAME", "Belm")
 LAT = float(os.environ.get("LAT", "52.3006"))
 LON = float(os.environ.get("LON", "8.1339"))
 TERMIN_TAGE = int(os.environ.get("TERMIN_TAGE", "21"))
-PV_AN = os.environ.get("PV", "1") == "1"      # PV-Bereich (Werte zeichnet der Kindle)
-
-# Breite der PV-Felder in Zeichen (muss zum Kindle-Skript passen)
-# KWH/VERB: 2 Stellen + Komma + 1 Stelle
-PV_FELDER = {"PV": 4, "HAUS": 4, "SOC": 3, "BATW": 5, "KWH": 3, "VERB": 3}
 
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 WT_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -525,17 +520,11 @@ def render(now, weather, cal_events, muell_events, errors):
     today = now.date()
 
     # ------------------------------------------------ Kopfbereich
-    # Uhr (links oben) zeichnet der Kindle selbst -> Bereich frei lassen
+    # Links oben: Wochentag groß, darunter das Datum (feste Höhe wie früher die Uhr)
     big = font(170, bold=True)
-    digit_w = max(int(round(text_w(d, str(i), big))) for i in range(10)) + 4
-    colon_w = int(round(text_w(d, ":", big))) + 8
-    asc, desc = big.getmetrics()
     bb = big.getbbox("0123456789:")
     clock_h = bb[3] - bb[1] + 12
-    clock_x, clock_y = M - 4, 26
-
-    datum = f"{WOCHENTAGE[now.weekday()]}, {now.day}. {MONATE[now.month - 1]}"
-    d.text((M, clock_y + clock_h + 8), datum, font=font(44, bold=True), fill=BLACK)
+    clock_y = 26
     kw = now.isocalendar()[1]
 
     # rechte Spalte: Akku, Ort, Aktualisiert
@@ -549,6 +538,17 @@ def render(now, weather, cal_events, muell_events, errors):
     bat_y = 44
     draw_battery_icon(d, bat_icon_x, bat_y + 4)
     bat_x = bat_icon_x + 84
+
+    wt = WOCHENTAGE[now.weekday()]
+    max_w = bat_icon_x - M - 30
+    size = 120
+    while size > 60 and text_w(d, wt, font(size, bold=True)) > max_w:
+        size -= 4
+    fw = font(size, bold=True)
+    wbb = fw.getbbox(wt)
+    d.text((M - 2, clock_y + clock_h - wbb[3] - 4), wt, font=fw, fill=BLACK)
+    datum = f"{now.day}. {MONATE[now.month - 1]} {now.year}"
+    d.text((M, clock_y + clock_h + 8), datum, font=font(44, bold=True), fill=BLACK)
 
     rx = W - M
     def right(txt, y, f, fill=BLACK):
@@ -589,7 +589,7 @@ def render(now, weather, cal_events, muell_events, errors):
             for txt, f in lines:
                 d.text((bx, yy), fit(d, txt, f, W - M - bx), font=f, fill=BLACK)
                 yy += 44 if f.size < 40 else 56
-            y += 222 if PV_AN else 230
+            y += 230
 
             # Stundenverlauf: 6 Spalten alle 3 h
             times = [dt.datetime.fromisoformat(t).replace(tzinfo=TZ) for t in hourly["time"]]
@@ -603,7 +603,7 @@ def render(now, weather, cal_events, muell_events, errors):
                 lab = f"{times[i]:%H} Uhr"
                 f = font(28)
                 d.text((cx + (cw - text_w(d, lab, f)) / 2, y), lab, font=f, fill=DARK)
-                isz = 54 if PV_AN else 66
+                isz = 66
                 weather_icon(d, wmo_kind(int(hourly["weather_code"][i])), cx + (cw - isz) / 2, y + 36, isz,
                              bool(hourly["is_day"][i]))
                 t = f"{round(hourly['temperature_2m'][i])}°"
@@ -614,12 +614,12 @@ def render(now, weather, cal_events, muell_events, errors):
                     t1 = f"{round(hourly['temperature_2m'][i])}°"
                     tot = text_w(d, t1, f) + 10 + text_w(d, t[len(t1):].strip(), f2)
                     x0 = cx + (cw - tot) / 2
-                    ty = 94 if PV_AN else 106
+                    ty = 106
                     d.text((x0, y + ty), t1, font=f, fill=BLACK)
                     d.text((x0 + text_w(d, t1, f) + 10, y + ty + 7), t[len(t1):].strip(), font=f2, fill=DARK)
                 else:
-                    d.text((cx + (cw - text_w(d, t, f)) / 2, y + (94 if PV_AN else 106)), t, font=f, fill=BLACK)
-            y += 140 if PV_AN else 160
+                    d.text((cx + (cw - text_w(d, t, f)) / 2, y + 106), t, font=f, fill=BLACK)
+            y += 160
 
             # Tage: nächste 5 Tage
             d.line((M, y, W - M, y), fill=LIGHT, width=2)
@@ -634,18 +634,18 @@ def render(now, weather, cal_events, muell_events, errors):
                 lab = WT_KURZ[day.weekday()] if k > 1 else "Morgen"
                 f = font(32, bold=True)
                 d.text((cx + (cw - text_w(d, lab, f)) / 2, y), lab, font=f, fill=BLACK)
-                isz = 60 if PV_AN else 72
+                isz = 72
                 weather_icon(d, wmo_kind(int(daily["weather_code"][k])), cx + (cw - isz) / 2, y + 40, isz)
                 t = f"{round(daily['temperature_2m_max'][k])}° / {round(daily['temperature_2m_min'][k])}°"
                 f = font(32)
-                ty = 104 if PV_AN else 116
+                ty = 116
                 d.text((cx + (cw - text_w(d, t, f)) / 2, y + ty), t, font=f, fill=BLACK)
                 p = daily["precipitation_probability_max"][k]
                 if p:
                     t = f"{p} %"
                     f = font(26)
                     d.text((cx + (cw - text_w(d, t, f)) / 2, y + ty + 38), t, font=f, fill=DARK)
-            y += 178 if PV_AN else 192
+            y += 192
         except Exception:
             traceback.print_exc()
             errors.append("Wetterdaten")
@@ -656,62 +656,6 @@ def render(now, weather, cal_events, muell_events, errors):
         y += 80
 
     d.line((M, y, W - M, y), fill=BLACK, width=3)
-
-    # ------------------------------------------------ PV / Zendure
-    # Beschriftungen kommen ins Bild, die Zahlen zeichnet der Kindle (live vom Akku)
-    pv_layout = {}
-    if PV_AN:
-        y += 14
-        cw = (W - 2 * M) / 2
-        row = 54
-        fl, flb = font(32), font(32, bold=True)
-        sbb = sm.getbbox("0123456789%")
-        glyph_h = sbb[3] - sbb[1]
-        text_bottom = fl.getbbox("W")[3]
-
-        def field(name, x, cy):
-            pv_layout[f"{name}_X"] = int(round(x))
-            pv_layout[f"{name}_Y"] = int(round(cy + text_bottom - (4 + glyph_h)))
-            w = PV_FELDER[name] * sm_digit_w + (sm_digit_w // 2 + 2 if name in ("KWH", "VERB") else 0)
-            return x + w
-
-        fs = font(30)
-        cx_now = M + 146          # Feld "jetzt"
-        cx_hl = M + 316           # Beschriftung "heute"
-        cx_kwh = M + 470          # Feld "heute"
-        cx_akku = M + 676         # Akku-Block rechts
-        # Zeile 1: PV
-        cy = y
-        weather_icon(d, "clear", M - 4, cy - 8, 52)
-        d.text((M + 54, cy), "PV", font=flb, fill=BLACK)
-        xe = field("PV", cx_now, cy)
-        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
-        d.text((cx_hl, cy + 2), "ins Haus", font=fs, fill=DARK)
-        xe = field("KWH", cx_kwh, cy)
-        d.text((xe + 8, cy), "kWh", font=fl, fill=BLACK)
-        # Zeile 2: Haus
-        cy = y + row
-        draw_house(d, M, cy - 2, 40)
-        d.text((M + 54, cy), "Haus", font=flb, fill=BLACK)
-        xe = field("HAUS", cx_now, cy)
-        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
-        d.text((cx_hl, cy + 2), "Verbrauch", font=fs, fill=DARK)
-        xe = field("VERB", cx_kwh, cy)
-        d.text((xe + 8, cy), "kWh", font=fl, fill=BLACK)
-        # Akku rechts über beide Zeilen
-        d.line((cx_akku - 22, y - 4, cx_akku - 22, y + 2 * row - 8), fill=LIGHT, width=2)
-        cy = y
-        draw_battery_icon(d, cx_akku, cy + 8, w=36, h=22)
-        d.text((cx_akku + 54, cy), "Akku", font=flb, fill=BLACK)
-        right_edge = W - M - 34
-        xe = field("SOC", right_edge - PV_FELDER["SOC"] * sm_digit_w, cy)
-        d.text((xe + 4, cy), "%", font=fl, fill=BLACK)
-        cy = y + row
-        xe = field("BATW", right_edge - PV_FELDER["BATW"] * sm_digit_w, cy)
-        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
-
-        y += 2 * row + 4
-        d.line((M, y, W - M, y), fill=BLACK, width=3)
 
     # ------------------------------------------------ Müll (unten, feste Höhe)
     muell_top = H - M - 184
@@ -802,65 +746,39 @@ def render(now, weather, cal_events, muell_events, errors):
             wx += text_w(d, when, fb) + 14
         d.text((wx, cy + 8), fit(d, name, fn, cx + cw - 16 - wx), font=fn, fill=BLACK)
 
-    layout = {
-        "CLOCK_X": clock_x, "CLOCK_Y": clock_y, "BIG_W": digit_w, "COLON_W": colon_w,
-        "BAT_X": bat_x, "BAT_Y": bat_y, "SM_W": sm_digit_w, "PCT_W": sm_pct_w,
-        "PV_AN": 1 if pv_layout else 0, "COMMA_W": sm_digit_w // 2 + 2,
-    }
-    layout.update(pv_layout)
-    sprites = make_sprites(big, digit_w, colon_w, clock_h, sm, sm_digit_w, sm_pct_w, sm_h)
+    layout = {"BAT_X": bat_x, "BAT_Y": bat_y, "SM_W": sm_digit_w, "PCT_W": sm_pct_w}
+    sprites = make_sprites(sm, sm_digit_w, sm_pct_w, sm_h)
     return img, layout, sprites
 
 
-def make_sprites(big, digit_w, colon_w, clock_h, sm, sm_w, pct_w, sm_h):
+def make_sprites(sm, sm_w, pct_w, sm_h):
+    """Ziffernbilder für den Akkustand, den der Kindle selbst einzeichnet."""
     sprites = {}
-    top = big.getbbox("0123456789:")[1] - 6
+    yoff = sm.getbbox("0123456789%")[1] - 4
 
-    def mk(ch, f, w, h, yoff):
-        im = Image.new("L", (int(w), int(h)), WHITE)
+    def mk(ch, w):
+        im = Image.new("L", (int(w), int(sm_h)), WHITE)
         dd = ImageDraw.Draw(im)
         if ch.strip():
-            tw = dd.textlength(ch, font=f)
-            dd.text(((w - tw) / 2, -yoff), ch, font=f, fill=BLACK)
+            tw = dd.textlength(ch, font=sm)
+            dd.text(((w - tw) / 2, -yoff), ch, font=sm, fill=BLACK)
         return im
 
     for i in range(10):
-        sprites[f"big_{i}.png"] = mk(str(i), big, digit_w, clock_h, top)
-        sprites[f"sm_{i}.png"] = mk(str(i), sm, sm_w, sm_h, sm.getbbox("0123456789%")[1] - 4)
-    sprites["big_colon.png"] = mk(":", big, colon_w, clock_h, top)
-    sprites["sm_pct.png"] = mk("%", sm, pct_w, sm_h, sm.getbbox("0123456789%")[1] - 4)
-    sprites["sm_blank.png"] = mk(" ", sm, sm_w, sm_h, 0)
-    syoff = sm.getbbox("0123456789%")[1] - 4
-    sprites["sm_comma.png"] = mk(",", sm, sm_w // 2 + 2, sm_h, syoff)
-    sprites["sm_plus.png"] = mk("+", sm, sm_w, sm_h, syoff)
-    sprites["sm_minus.png"] = mk("−", sm, sm_w, sm_h, syoff)
+        sprites[f"sm_{i}.png"] = mk(str(i), sm_w)
+    sprites["sm_pct.png"] = mk("%", pct_w)
+    sprites["sm_blank.png"] = mk(" ", sm_w)
     return sprites
 
 
-def preview(img, layout, sprites, now, battery=87):
-    """Vorschau mit eingezeichneter Uhr/Akku – so sieht es auf dem Kindle aus."""
+def preview(img, layout, sprites, battery=87):
+    """Vorschau mit eingezeichnetem Akkustand – so sieht es auf dem Kindle aus."""
     p = img.copy()
-    x, y = layout["CLOCK_X"], layout["CLOCK_Y"]
-    for ch in f"{now:%H:%M}":
-        s = sprites["big_colon.png" if ch == ":" else f"big_{ch}.png"]
-        p.paste(s, (x, y))
-        x += s.width
     x, y = layout["BAT_X"], layout["BAT_Y"]
     for ch in f"{battery}%":
         s = sprites["sm_pct.png" if ch == "%" else f"sm_{ch}.png"]
         p.paste(s, (x, y))
         x += s.width
-    names = {" ": "sm_blank", ",": "sm_comma", "+": "sm_plus", "-": "sm_minus"}
-    beispiel = {"PV": "452", "HAUS": "310", "SOC": "85", "BATW": "+142", "KWH": "1,8", "VERB": "5,6"}
-    for k, val in beispiel.items():
-        if f"{k}_X" not in layout:
-            continue
-        val = val.rjust(PV_FELDER[k] + (1 if k in ("KWH", "VERB") else 0))
-        x, y = layout[f"{k}_X"], layout[f"{k}_Y"]
-        for ch in val:
-            s = sprites[(names.get(ch) or f"sm_{ch}") + ".png"]
-            p.paste(s, (x, y))
-            x += s.width
     return p
 
 
@@ -906,7 +824,7 @@ def main():
     with open(os.path.join(target, "layout.conf"), "w") as fh:
         for k, v in layout.items():
             fh.write(f"{k}={int(v)}\n")
-    preview(img, layout, sprites, now).save(os.path.join(target, "vorschau.png"), optimize=True)
+    preview(img, layout, sprites).save(os.path.join(target, "vorschau.png"), optimize=True)
     with open(os.path.join(out, ".nojekyll"), "w"):
         pass
     with open(os.path.join(out, "index.html"), "w") as fh:
