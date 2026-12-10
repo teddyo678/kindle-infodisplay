@@ -44,6 +44,10 @@ ORT_NAME = os.environ.get("ORT_NAME", "Belm")
 LAT = float(os.environ.get("LAT", "52.3006"))
 LON = float(os.environ.get("LON", "8.1339"))
 TERMIN_TAGE = int(os.environ.get("TERMIN_TAGE", "21"))
+PV_AN = os.environ.get("PV", "1") == "1"      # PV-Bereich (Werte zeichnet der Kindle)
+
+# Breite der PV-Felder in Zeichen (muss zum Kindle-Skript passen)
+PV_FELDER = {"PV": 4, "HAUS": 4, "SOC": 3, "BATW": 5, "KWH": 3}   # KWH: 2 Stellen + Komma + 1 Stelle
 
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 WT_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -480,6 +484,14 @@ def draw_battery_icon(d, x, y, w=62, h=32):
     d.rectangle((x + w, y + h * 0.3, x + w + 7, y + h * 0.7), fill=BLACK)
 
 
+def draw_house(d, x, y, s):
+    lw = max(2, int(s / 12))
+    d.polygon([(x, y + s * 0.45), (x + s / 2, y), (x + s, y + s * 0.45)], fill=BLACK)
+    d.rectangle((x + s * 0.14, y + s * 0.42, x + s * 0.86, y + s), fill=BLACK)
+    d.rectangle((x + s * 0.14 + lw, y + s * 0.45, x + s * 0.86 - lw, y + s - lw), fill=WHITE)
+    d.rectangle((x + s * 0.42, y + s * 0.66, x + s * 0.58, y + s), fill=BLACK)
+
+
 def draw_bin(d, x, y, s, gray):
     """Mülltonne als kleines Symbol, Füllung in Graustufe."""
     lw = max(2, int(s / 14))
@@ -576,7 +588,7 @@ def render(now, weather, cal_events, muell_events, errors):
             for txt, f in lines:
                 d.text((bx, yy), fit(d, txt, f, W - M - bx), font=f, fill=BLACK)
                 yy += 44 if f.size < 40 else 56
-            y += 230
+            y += 222 if PV_AN else 230
 
             # Stundenverlauf: 6 Spalten alle 3 h
             times = [dt.datetime.fromisoformat(t).replace(tzinfo=TZ) for t in hourly["time"]]
@@ -590,7 +602,8 @@ def render(now, weather, cal_events, muell_events, errors):
                 lab = f"{times[i]:%H} Uhr"
                 f = font(28)
                 d.text((cx + (cw - text_w(d, lab, f)) / 2, y), lab, font=f, fill=DARK)
-                weather_icon(d, wmo_kind(int(hourly["weather_code"][i])), cx + (cw - 66) / 2, y + 36, 66,
+                isz = 54 if PV_AN else 66
+                weather_icon(d, wmo_kind(int(hourly["weather_code"][i])), cx + (cw - isz) / 2, y + 36, isz,
                              bool(hourly["is_day"][i]))
                 t = f"{round(hourly['temperature_2m'][i])}°"
                 f = font(34, bold=True)
@@ -600,11 +613,12 @@ def render(now, weather, cal_events, muell_events, errors):
                     t1 = f"{round(hourly['temperature_2m'][i])}°"
                     tot = text_w(d, t1, f) + 10 + text_w(d, t[len(t1):].strip(), f2)
                     x0 = cx + (cw - tot) / 2
-                    d.text((x0, y + 106), t1, font=f, fill=BLACK)
-                    d.text((x0 + text_w(d, t1, f) + 10, y + 113), t[len(t1):].strip(), font=f2, fill=DARK)
+                    ty = 94 if PV_AN else 106
+                    d.text((x0, y + ty), t1, font=f, fill=BLACK)
+                    d.text((x0 + text_w(d, t1, f) + 10, y + ty + 7), t[len(t1):].strip(), font=f2, fill=DARK)
                 else:
-                    d.text((cx + (cw - text_w(d, t, f)) / 2, y + 106), t, font=f, fill=BLACK)
-            y += 160
+                    d.text((cx + (cw - text_w(d, t, f)) / 2, y + (94 if PV_AN else 106)), t, font=f, fill=BLACK)
+            y += 140 if PV_AN else 160
 
             # Tage: nächste 5 Tage
             d.line((M, y, W - M, y), fill=LIGHT, width=2)
@@ -619,16 +633,18 @@ def render(now, weather, cal_events, muell_events, errors):
                 lab = WT_KURZ[day.weekday()] if k > 1 else "Morgen"
                 f = font(32, bold=True)
                 d.text((cx + (cw - text_w(d, lab, f)) / 2, y), lab, font=f, fill=BLACK)
-                weather_icon(d, wmo_kind(int(daily["weather_code"][k])), cx + (cw - 72) / 2, y + 40, 72)
+                isz = 60 if PV_AN else 72
+                weather_icon(d, wmo_kind(int(daily["weather_code"][k])), cx + (cw - isz) / 2, y + 40, isz)
                 t = f"{round(daily['temperature_2m_max'][k])}° / {round(daily['temperature_2m_min'][k])}°"
                 f = font(32)
-                d.text((cx + (cw - text_w(d, t, f)) / 2, y + 116), t, font=f, fill=BLACK)
+                ty = 104 if PV_AN else 116
+                d.text((cx + (cw - text_w(d, t, f)) / 2, y + ty), t, font=f, fill=BLACK)
                 p = daily["precipitation_probability_max"][k]
                 if p:
                     t = f"{p} %"
                     f = font(26)
-                    d.text((cx + (cw - text_w(d, t, f)) / 2, y + 154), t, font=f, fill=DARK)
-            y += 192
+                    d.text((cx + (cw - text_w(d, t, f)) / 2, y + ty + 38), t, font=f, fill=DARK)
+            y += 178 if PV_AN else 192
         except Exception:
             traceback.print_exc()
             errors.append("Wetterdaten")
@@ -639,6 +655,49 @@ def render(now, weather, cal_events, muell_events, errors):
         y += 80
 
     d.line((M, y, W - M, y), fill=BLACK, width=3)
+
+    # ------------------------------------------------ PV / Zendure
+    # Beschriftungen kommen ins Bild, die Zahlen zeichnet der Kindle (live vom Akku)
+    pv_layout = {}
+    if PV_AN:
+        y += 14
+        cw = (W - 2 * M) / 2
+        row = 54
+        fl, flb = font(32), font(32, bold=True)
+        sbb = sm.getbbox("0123456789%")
+        glyph_h = sbb[3] - sbb[1]
+        text_bottom = fl.getbbox("W")[3]
+
+        def field(name, x, cy):
+            pv_layout[f"{name}_X"] = int(round(x))
+            pv_layout[f"{name}_Y"] = int(round(cy + text_bottom - (4 + glyph_h)))
+            w = PV_FELDER[name] * sm_digit_w + (sm_digit_w // 2 + 2 if name == "KWH" else 0)
+            return x + w
+
+        x0, x1 = M, M + cw
+        cy = y
+        weather_icon(d, "clear", x0 - 4, cy - 8, 52)
+        d.text((x0 + 54, cy), "PV", font=flb, fill=BLACK)
+        xe = field("PV", x0 + 150, cy)
+        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
+        draw_house(d, x1, cy - 2, 40)
+        d.text((x1 + 54, cy), "Haus", font=flb, fill=BLACK)
+        xe = field("HAUS", x1 + 168, cy)
+        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
+
+        cy = y + row
+        draw_battery_icon(d, x0, cy + 8, w=36, h=22)
+        d.text((x0 + 54, cy), "Akku", font=flb, fill=BLACK)
+        xe = field("SOC", x0 + 150, cy)
+        d.text((xe + 4, cy), "%", font=fl, fill=BLACK)
+        xe = field("BATW", xe + 36, cy)
+        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
+        d.text((x1 + 54, cy), "Heute", font=flb, fill=BLACK)
+        xe = field("KWH", x1 + 168, cy)
+        d.text((xe + 8, cy), "kWh", font=fl, fill=BLACK)
+
+        y += 2 * row + 4
+        d.line((M, y, W - M, y), fill=BLACK, width=3)
 
     # ------------------------------------------------ Müll (unten, feste Höhe)
     muell_top = H - M - 184
@@ -732,7 +791,9 @@ def render(now, weather, cal_events, muell_events, errors):
     layout = {
         "CLOCK_X": clock_x, "CLOCK_Y": clock_y, "BIG_W": digit_w, "COLON_W": colon_w,
         "BAT_X": bat_x, "BAT_Y": bat_y, "SM_W": sm_digit_w, "PCT_W": sm_pct_w,
+        "PV_AN": 1 if pv_layout else 0, "COMMA_W": sm_digit_w // 2 + 2,
     }
+    layout.update(pv_layout)
     sprites = make_sprites(big, digit_w, colon_w, clock_h, sm, sm_digit_w, sm_pct_w, sm_h)
     return img, layout, sprites
 
@@ -755,6 +816,10 @@ def make_sprites(big, digit_w, colon_w, clock_h, sm, sm_w, pct_w, sm_h):
     sprites["big_colon.png"] = mk(":", big, colon_w, clock_h, top)
     sprites["sm_pct.png"] = mk("%", sm, pct_w, sm_h, sm.getbbox("0123456789%")[1] - 4)
     sprites["sm_blank.png"] = mk(" ", sm, sm_w, sm_h, 0)
+    syoff = sm.getbbox("0123456789%")[1] - 4
+    sprites["sm_comma.png"] = mk(",", sm, sm_w // 2 + 2, sm_h, syoff)
+    sprites["sm_plus.png"] = mk("+", sm, sm_w, sm_h, syoff)
+    sprites["sm_minus.png"] = mk("−", sm, sm_w, sm_h, syoff)
     return sprites
 
 
@@ -771,6 +836,17 @@ def preview(img, layout, sprites, now, battery=87):
         s = sprites["sm_pct.png" if ch == "%" else f"sm_{ch}.png"]
         p.paste(s, (x, y))
         x += s.width
+    names = {" ": "sm_blank", ",": "sm_comma", "+": "sm_plus", "-": "sm_minus"}
+    beispiel = {"PV": "452", "HAUS": "310", "SOC": "85", "BATW": "+142", "KWH": " 2,4"}
+    for k, val in beispiel.items():
+        if f"{k}_X" not in layout:
+            continue
+        val = val.rjust(PV_FELDER[k] + (1 if k == "KWH" else 0))
+        x, y = layout[f"{k}_X"], layout[f"{k}_Y"]
+        for ch in val:
+            s = sprites[(names.get(ch) or f"sm_{ch}") + ".png"]
+            p.paste(s, (x, y))
+            x += s.width
     return p
 
 
