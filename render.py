@@ -47,7 +47,8 @@ TERMIN_TAGE = int(os.environ.get("TERMIN_TAGE", "21"))
 PV_AN = os.environ.get("PV", "1") == "1"      # PV-Bereich (Werte zeichnet der Kindle)
 
 # Breite der PV-Felder in Zeichen (muss zum Kindle-Skript passen)
-PV_FELDER = {"PV": 4, "HAUS": 4, "SOC": 3, "BATW": 5, "KWH": 3}   # KWH: 2 Stellen + Komma + 1 Stelle
+# KWH/VERB: 2 Stellen + Komma + 1 Stelle
+PV_FELDER = {"PV": 4, "HAUS": 4, "SOC": 3, "BATW": 5, "KWH": 3, "VERB": 3}
 
 WOCHENTAGE = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 WT_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -671,30 +672,43 @@ def render(now, weather, cal_events, muell_events, errors):
         def field(name, x, cy):
             pv_layout[f"{name}_X"] = int(round(x))
             pv_layout[f"{name}_Y"] = int(round(cy + text_bottom - (4 + glyph_h)))
-            w = PV_FELDER[name] * sm_digit_w + (sm_digit_w // 2 + 2 if name == "KWH" else 0)
+            w = PV_FELDER[name] * sm_digit_w + (sm_digit_w // 2 + 2 if name in ("KWH", "VERB") else 0)
             return x + w
 
-        x0, x1 = M, M + cw
+        fs = font(30)
+        cx_now = M + 146          # Feld "jetzt"
+        cx_hl = M + 316           # Beschriftung "heute"
+        cx_kwh = M + 470          # Feld "heute"
+        cx_akku = M + 676         # Akku-Block rechts
+        # Zeile 1: PV
         cy = y
-        weather_icon(d, "clear", x0 - 4, cy - 8, 52)
-        d.text((x0 + 54, cy), "PV", font=flb, fill=BLACK)
-        xe = field("PV", x0 + 150, cy)
+        weather_icon(d, "clear", M - 4, cy - 8, 52)
+        d.text((M + 54, cy), "PV", font=flb, fill=BLACK)
+        xe = field("PV", cx_now, cy)
         d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
-        draw_house(d, x1, cy - 2, 40)
-        d.text((x1 + 54, cy), "Haus", font=flb, fill=BLACK)
-        xe = field("HAUS", x1 + 168, cy)
-        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
-
-        cy = y + row
-        draw_battery_icon(d, x0, cy + 8, w=36, h=22)
-        d.text((x0 + 54, cy), "Akku", font=flb, fill=BLACK)
-        xe = field("SOC", x0 + 150, cy)
-        d.text((xe + 4, cy), "%", font=fl, fill=BLACK)
-        xe = field("BATW", xe + 36, cy)
-        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
-        d.text((x1 + 54, cy), "Heute", font=flb, fill=BLACK)
-        xe = field("KWH", x1 + 168, cy)
+        d.text((cx_hl, cy + 2), "ins Haus", font=fs, fill=DARK)
+        xe = field("KWH", cx_kwh, cy)
         d.text((xe + 8, cy), "kWh", font=fl, fill=BLACK)
+        # Zeile 2: Haus
+        cy = y + row
+        draw_house(d, M, cy - 2, 40)
+        d.text((M + 54, cy), "Haus", font=flb, fill=BLACK)
+        xe = field("HAUS", cx_now, cy)
+        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
+        d.text((cx_hl, cy + 2), "Verbrauch", font=fs, fill=DARK)
+        xe = field("VERB", cx_kwh, cy)
+        d.text((xe + 8, cy), "kWh", font=fl, fill=BLACK)
+        # Akku rechts über beide Zeilen
+        d.line((cx_akku - 22, y - 4, cx_akku - 22, y + 2 * row - 8), fill=LIGHT, width=2)
+        cy = y
+        draw_battery_icon(d, cx_akku, cy + 8, w=36, h=22)
+        d.text((cx_akku + 54, cy), "Akku", font=flb, fill=BLACK)
+        right_edge = W - M - 34
+        xe = field("SOC", right_edge - PV_FELDER["SOC"] * sm_digit_w, cy)
+        d.text((xe + 4, cy), "%", font=fl, fill=BLACK)
+        cy = y + row
+        xe = field("BATW", right_edge - PV_FELDER["BATW"] * sm_digit_w, cy)
+        d.text((xe + 8, cy), "W", font=fl, fill=BLACK)
 
         y += 2 * row + 4
         d.line((M, y, W - M, y), fill=BLACK, width=3)
@@ -837,11 +851,11 @@ def preview(img, layout, sprites, now, battery=87):
         p.paste(s, (x, y))
         x += s.width
     names = {" ": "sm_blank", ",": "sm_comma", "+": "sm_plus", "-": "sm_minus"}
-    beispiel = {"PV": "452", "HAUS": "310", "SOC": "85", "BATW": "+142", "KWH": " 2,4"}
+    beispiel = {"PV": "452", "HAUS": "310", "SOC": "85", "BATW": "+142", "KWH": "1,8", "VERB": "5,6"}
     for k, val in beispiel.items():
         if f"{k}_X" not in layout:
             continue
-        val = val.rjust(PV_FELDER[k] + (1 if k == "KWH" else 0))
+        val = val.rjust(PV_FELDER[k] + (1 if k in ("KWH", "VERB") else 0))
         x, y = layout[f"{k}_X"], layout[f"{k}_Y"]
         for ch in val:
             s = sprites[(names.get(ch) or f"sm_{ch}") + ".png"]
