@@ -24,10 +24,13 @@ Einstellungen über Umgebungsvariablen (im GitHub-Workflow gesetzt):
 import datetime as dt
 import glob
 import json
+import math
 import os
 import re
 import sys
+import time
 import traceback
+import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -117,11 +120,49 @@ def fetch(url, timeout=25):
 
 
 # ---------------------------------------------------------------- Wetter
+WETTER_QUELLE = ""      # wird beim Abruf gesetzt (für das Protokoll)
+
+
 def get_weather():
+    """Wetter holen: zuerst Open-Meteo, bei Problemen Bright Sky (Deutscher Wetterdienst).
+
+    Open-Meteo begrenzt kostenlose Abrufe pro IP-Adresse. GitHub-Server teilen sich
+    ihre Adressen mit sehr vielen anderen Nutzern, deshalb kommt dort zeitweise
+    "HTTP 429 – Daily API request limit exceeded", obwohl wir selbst kaum abrufen.
+    """
+    global WETTER_QUELLE
     test = os.environ.get("TEST_WEATHER_FILE")
     if test:
         with open(test, encoding="utf-8") as fh:
+            WETTER_QUELLE = "Testdatei"
             return json.load(fh)
+    fehler = []
+    if os.environ.get("WETTER_QUELLE", "").lower() != "brightsky":
+        for versuch in range(2):
+            try:
+                w = get_weather_openmeteo()
+                WETTER_QUELLE = "Open-Meteo"
+                return w
+            except urllib.error.HTTPError as ex:
+                fehler.append(f"Open-Meteo HTTP {ex.code}")
+                print(f"Open-Meteo: HTTP {ex.code} {ex.reason}", file=sys.stderr)
+                if ex.code == 429:      # Limit erreicht: Wiederholen bringt nichts
+                    break
+            except Exception as ex:
+                fehler.append(f"Open-Meteo {type(ex).__name__}")
+                print(f"Open-Meteo: {ex!r}", file=sys.stderr)
+            time.sleep(5)
+    try:
+        w = get_weather_brightsky()
+        WETTER_QUELLE = "Bright Sky (DWD)"
+        return w
+    except Exception as ex:
+        fehler.append(f"Bright Sky {type(ex).__name__}")
+        traceback.print_exc()
+    raise RuntimeError("; ".join(fehler))
+
+
+def get_weather_openmeteo():
     url = ("https://api.open-meteo.com/v1/forecast"
            f"?latitude={LAT}&longitude={LON}"
            "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day,relative_humidity_2m"
@@ -130,6 +171,117 @@ def get_weather():
            "precipitation_sum,sunrise,sunset"
            "&timezone=Europe%2FBerlin&forecast_days=7&wind_speed_unit=kmh")
     return json.loads(fetch(url))
+
+
+def sun_times(day, lat, lon):
+    """Sonnenauf- und -untergang (Ortszeit) nach der NOAA-Näherung, auf ~1–2 min genau."""
+    n = day.timetuple().tm_yday
+    g = 2 * math.pi / 365 * (n - 1)
+    eqt = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+                    - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
+    decl = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g) - 0.006758 * math.cos(2 * g)
+            + 0.000907 * math.sin(2 * g) - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+    la = math.radians(lat)
+    c = math.cos(math.radians(90.833)) / (math.cos(la) * math.cos(decl)) - math.tan(la) * math.tan(decl)
+    ha = math.degrees(math.acos(max(-1.0, min(1.0, c))))
+    mitternacht = dt.datetime(day.year, day.month, day.day, tzinfo=dt.timezone.utc)
+    auf = mitternacht + dt.timedelta(minutes=720 - 4 * (lon + ha) - eqt)
+    unter = mitternacht + dt.timedelta(minutes=720 - 4 * (lon - ha) - eqt)
+    return auf.astimezone(TZ), unter.astimezone(TZ)
+
+
+# Bright-Sky-Symbole -> WMO-Wettercodes (wie bei Open-Meteo)
+BS_ICON = {
+    "clear-day": 0, "clear-night": 0, "partly-cloudy-day": 2, "partly-cloudy-night": 2,
+    "cloudy": 3, "fog": 45, "wind": 3, "sleet": 71, "snow": 73, "hail": 96, "thunderstorm": 95,
+}
+
+
+def _bs_code(r):
+    icon = r.get("icon")
+    if icon == "rain":
+        mm = r.get("precipitation") or 0
+        return 65 if mm >= 4 else 63 if mm >= 1 else 61
+    return BS_ICON.get(icon, 3)
+
+
+def get_weather_brightsky():
+    """Holt die DWD-Vorhersage (MOSMIX) über api.brightsky.dev und baut daraus
+    dieselbe Struktur, die Open-Meteo liefert – der Rest des Skripts bleibt gleich."""
+    heute = dt.datetime.now(TZ).date()
+    if os.environ.get("TEST_NOW"):
+        heute = dt.datetime.fromisoformat(os.environ["TEST_NOW"]).date()
+    test = os.environ.get("TEST_BRIGHTSKY_FILE")
+    if test:
+        with open(test, encoding="utf-8") as fh:
+            data = json.load(fh)
+    else:
+        url = ("https://api.brightsky.dev/weather"
+               f"?lat={LAT}&lon={LON}&date={heute.isoformat()}"
+               f"&last_date={(heute + dt.timedelta(days=8)).isoformat()}&tz=Europe%2FBerlin")
+        data = json.loads(fetch(url))
+
+    rows = []
+    for r in data.get("weather", []):
+        if r.get("temperature") is None:
+            continue
+        t = dt.datetime.fromisoformat(r["timestamp"]).astimezone(TZ)
+        rows.append((t, r))
+    rows.sort(key=lambda x: x[0])
+    if len(rows) < 24:
+        raise ValueError(f"zu wenige Stundenwerte ({len(rows)})")
+
+    sonne = {}
+    def is_day(t):
+        if t.date() not in sonne:
+            sonne[t.date()] = sun_times(t.date(), LAT, LON)
+        auf, unter = sonne[t.date()]
+        return 1 if auf <= t < unter else 0
+
+    hourly = {"time": [], "temperature_2m": [], "weather_code": [], "precipitation_probability": [], "is_day": []}
+    for t, r in rows:
+        hourly["time"].append(t.strftime("%Y-%m-%dT%H:%M"))
+        hourly["temperature_2m"].append(r["temperature"])
+        hourly["weather_code"].append(_bs_code(r))
+        hourly["precipitation_probability"].append(int(r.get("precipitation_probability") or 0))
+        hourly["is_day"].append(is_day(t))
+
+    # aktueller Wert: die Stunde, die gerade läuft
+    jetzt = dt.datetime.now(TZ)
+    if os.environ.get("TEST_NOW"):
+        jetzt = dt.datetime.fromisoformat(os.environ["TEST_NOW"]).replace(tzinfo=TZ)
+    cur_t, cur_r = min(rows, key=lambda x: abs((x[0] - jetzt).total_seconds()))
+    temp = cur_r["temperature"]
+    wind = cur_r.get("wind_speed") or 0          # km/h
+    gefuehlt = temp
+    if temp <= 10 and wind > 4.8:                # Windchill
+        v = wind ** 0.16
+        gefuehlt = 13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * temp * v
+    current = {
+        "temperature_2m": temp, "apparent_temperature": gefuehlt, "weather_code": _bs_code(cur_r),
+        "wind_speed_10m": wind, "is_day": is_day(jetzt), "relative_humidity_2m": cur_r.get("relative_humidity"),
+    }
+
+    daily = {k: [] for k in ("time", "weather_code", "temperature_2m_max", "temperature_2m_min",
+                             "precipitation_probability_max", "precipitation_sum", "sunrise", "sunset")}
+    for k in range(7):
+        tag = heute + dt.timedelta(days=k)
+        rs = [r for t, r in rows if t.date() == tag]
+        if len(rs) < 12:
+            break
+        tags = [r for t, r in rows if t.date() == tag and 7 <= t.hour <= 20] or rs
+        auf, unter = sun_times(tag, LAT, LON)
+        daily["time"].append(tag.isoformat())
+        daily["weather_code"].append(max(_bs_code(r) for r in tags))
+        daily["temperature_2m_max"].append(max(r["temperature"] for r in rs))
+        daily["temperature_2m_min"].append(min(r["temperature"] for r in rs))
+        daily["precipitation_probability_max"].append(max(int(r.get("precipitation_probability") or 0) for r in rs))
+        daily["precipitation_sum"].append(sum(r.get("precipitation") or 0 for r in rs))
+        daily["sunrise"].append(auf.strftime("%Y-%m-%dT%H:%M"))
+        daily["sunset"].append(unter.strftime("%Y-%m-%dT%H:%M"))
+    if len(daily["time"]) < 2:
+        raise ValueError("zu wenige Tageswerte")
+    return {"current": current, "hourly": hourly, "daily": daily}
 
 
 WMO_TEXT = {
@@ -792,8 +944,9 @@ def main():
     weather = None
     try:
         weather = get_weather()
-    except Exception:
-        traceback.print_exc()
+        print(f"Wetter von {WETTER_QUELLE}")
+    except Exception as ex:
+        print(f"Wetter nicht abrufbar: {ex}", file=sys.stderr)
         errors.append("Wetter")
 
     win_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
